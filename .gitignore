@@ -3,6 +3,8 @@
 
 /dist/
 *.exe
+/coverage.out
+/cover-areas.json
 .env
 .env.*
 !.env.example
