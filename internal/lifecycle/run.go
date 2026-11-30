@@ -30,6 +30,22 @@ func isNoPidfile(err error) bool {
 	return errors.As(err, &e)
 }
 
+// stalePidfileError means the pidfile no longer names a live process we started.
+// The pid may be gone or reused by an unrelated process; the file is removed.
+type stalePidfileError struct {
+	name string
+	pid  int
+}
+
+func (e stalePidfileError) Error() string {
+	return fmt.Sprintf("%s: stale pidfile (pid %d is not running or was reused)", e.name, e.pid)
+}
+
+func isStalePidfile(err error) bool {
+	var e stalePidfileError
+	return errors.As(err, &e)
+}
+
 func expandHome(p string) string {
 	if p == "" {
 		return p
@@ -89,9 +105,16 @@ func Start(ctx context.Context, s catalog.Service, w io.Writer) error {
 	if !s.Launch.Defined() {
 		return fmt.Errorf("%s: no launch in catalog (start it yourself, then tscatalog health)", s.Name)
 	}
-	if LocalReady(ctx, s) {
+	ready := LocalReady(ctx, s)
+	if ready && processLaunchesAlive(s) {
 		fmt.Fprintf(w, "%s %s on %s\n", s.Name, style.Faint("already listening"), s.Local)
 		return nil
+	}
+	if ready && !CatalogOwns(s) {
+		return fmt.Errorf(
+			"%s: %s is already listening, but not by a process tscatalog started; stop it manually, then retry",
+			s.Name, s.Local,
+		)
 	}
 	for i, spec := range s.Launch {
 		for _, warning := range spec.Warnings() {
@@ -103,11 +126,18 @@ func Start(ctx context.Context, s catalog.Service, w io.Writer) error {
 		}
 		switch kind {
 		case catalog.KindProcess:
+			if detachedAlive(s.Name, i) {
+				fmt.Fprintf(w, "%s launch[%d] already running\n", s.Name, i)
+				continue
+			}
 			if err := startDetached(s.Name, i, spec); err != nil {
 				return fmt.Errorf("%s launch[%d]: %w", s.Name, i, err)
 			}
 			fmt.Fprintf(w, "%s launch[%d] started (detached) %s\n", s.Name, i, strings.Join(spec.Start, " "))
 		case catalog.KindExternal:
+			if ready {
+				continue
+			}
 			cmd := command(spec)
 			out, err := cmd.CombinedOutput()
 			if len(out) > 0 {
@@ -118,6 +148,9 @@ func Start(ctx context.Context, s catalog.Service, w io.Writer) error {
 			}
 			fmt.Fprintf(w, "%s launch[%d] %s\n", s.Name, i, strings.Join(spec.Start, " "))
 		case catalog.KindCompose:
+			if ready {
+				continue
+			}
 			if err := startCompose(ctx, spec); err != nil {
 				return fmt.Errorf("%s launch[%d]: %w", s.Name, i, err)
 			}
@@ -142,6 +175,21 @@ func Start(ctx context.Context, s catalog.Service, w io.Writer) error {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+}
+
+// processLaunchesAlive reports whether every detached process launch has a live
+// pidfile. A service with no process launches is trivially alive.
+func processLaunchesAlive(s catalog.Service) bool {
+	for i, spec := range s.Launch {
+		kind, err := spec.ResolveKind()
+		if err != nil {
+			return false
+		}
+		if kind == catalog.KindProcess && !detachedAlive(s.Name, i) {
+			return false
+		}
+	}
+	return true
 }
 
 // Stop runs each spec's stop argv, or SIGTERM to a detached pidfile.
@@ -169,6 +217,10 @@ func Stop(ctx context.Context, s catalog.Service, w io.Writer) error {
 				continue
 			}
 			if err := stopPID(s.Name, i, spec.ID(i)); err != nil {
+				if isStalePidfile(err) {
+					fmt.Fprintf(w, "%s stop[%d] cleared stale pidfile\n", s.Name, i)
+					continue
+				}
 				if isNoPidfile(err) {
 					open, perr := portOpen(ctx, s)
 					if perr == nil && !open {

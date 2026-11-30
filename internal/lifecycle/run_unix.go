@@ -97,7 +97,8 @@ func stopPID(name string, index int, id string) error {
 		return fmt.Errorf("%s: bad pid %d", name, rec.PID)
 	}
 	if rec.StartID == "" || !sameProcess(rec.PID, rec.StartID) {
-		return fmt.Errorf("%s: pid %d is not the process we started", name, rec.PID)
+		_ = os.Remove(rec.Path)
+		return stalePidfileError{name: name, pid: rec.PID}
 	}
 	intent, err := stopIntentPath(name, id)
 	if err != nil {
