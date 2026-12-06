@@ -128,6 +128,21 @@ func dialTCP(ctx context.Context, addr string) error {
 	return c.Close()
 }
 
+// probeClient is shared so probes never strand pooled connections: a
+// per-call Transport keeps its idle keep-alive socket open forever, and a
+// polling caller (cat9s) exhausts the ephemeral port range. Keep-alives are
+// off so every probe dials fresh; the request context carries the deadline.
+var probeClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+	Transport: &http.Transport{
+		Proxy:             http.ProxyFromEnvironment,
+		DisableKeepAlives: true,
+		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
+	},
+}
+
 func getStatus(ctx context.Context, raw string, timeout time.Duration) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -135,22 +150,7 @@ func getStatus(ctx context.Context, raw string, timeout time.Duration) (int, err
 	if err != nil {
 		return 0, err
 	}
-	client := &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
-			DialContext: (&net.Dialer{
-				Timeout: timeout,
-			}).DialContext,
-			TLSHandshakeTimeout:   timeout,
-			ResponseHeaderTimeout: timeout,
-			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
-		},
-	}
-	res, err := client.Do(req)
+	res, err := probeClient.Do(req)
 	if err != nil {
 		return 0, err
 	}
