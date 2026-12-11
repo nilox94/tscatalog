@@ -1,0 +1,49 @@
+# Statement coverage areas for CI.
+#
+# First matching rule wins. A trailing slash is a directory. Any other
+# path is one file. Put a file rule above the directory that would
+# otherwise claim it.
+#
+# A row is a behavior a later coverage gate can sit on. Two packages are
+# coarser than that:
+#   lifecycle mixes logs (hundreds of statements, thinly tested) with
+#   process start and stop. The package percentage hides logs.
+#   tui mixes a well-tested screen with a thinly tested program.
+# One file is finer than that. Platform files are often a handful of
+# statements, so they stay with the behavior they implement.
+#
+# skip is not a row. A non-test .go file with no rule fails the report,
+# and so does a rule that matches no file.
+
+skip        tools/
+
+catalog     internal/catalog/
+cli         cmd/tscatalog/
+
+# Tail and follow. Its own row so a lifecycle average cannot hide it.
+logs        internal/lifecycle/logs.go
+# Local, public, and approval probes.
+health      internal/lifecycle/check.go
+# Compose client and the lifecycle start/stop wrapper.
+compose     internal/lifecycle/compose.go
+
+# Start, stop, reap, status, restart, pid paths, and autostart.
+# Autostart is a few dozen statements on that same path.
+processes   internal/lifecycle/
+compose     internal/composeclient/
+
+sync        internal/syncer/
+policy      internal/policy/
+host        internal/host/
+api         internal/tsapi/
+
+# Screen drawing. The program is model.go, live.go, and cmd/cat9s.
+tui-view    internal/tui/view.go
+tui-view    internal/tui/rows.go
+tui-view    internal/tui/keys.go
+tui         internal/tui/model.go
+tui         internal/tui/live.go
+tui         cmd/cat9s/
+
+# Terminal painting shared by the CLI and cat9s.
+style       internal/style/
