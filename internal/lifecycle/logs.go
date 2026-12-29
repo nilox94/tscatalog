@@ -16,6 +16,9 @@ import (
 	"github.com/nilox94/tscatalog/internal/composeclient"
 )
 
+// composeLogsHook replaces comp.Logs in streamComposeWriter when set (tests).
+var composeLogsHook func(ctx context.Context, job logJob, tail int, follow bool, w io.Writer) error
+
 // ReadTail returns the last n lines of path.
 // n < 0 returns every line. n == 0 returns an empty slice.
 // A missing file is "no log file".
@@ -602,6 +605,9 @@ func streamExternal(ctx context.Context, job logJob, multi bool, out chan<- stri
 }
 
 func streamComposeWriter(ctx context.Context, job logJob, comp *composeclient.Client, tail int, follow bool, w io.Writer) error {
+	if composeLogsHook != nil {
+		return composeLogsHook(ctx, job, tail, follow, w)
+	}
 	project, err := composeProject(ctx, job.spec)
 	if err != nil {
 		return err

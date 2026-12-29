@@ -3,6 +3,7 @@ package tsapi
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -34,5 +35,64 @@ func TestLoadDotEnvQuotesAndPrefix(t *testing.T) {
 	}
 	if os.Getenv("OTHER") != "" {
 		t.Fatalf("non-TS key was loaded: %q", os.Getenv("OTHER"))
+	}
+}
+
+func TestLoadDotEnvMissingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "absent.env")
+	if err := LoadDotEnv(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadDotEnvSkipsCommentsAndExport(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	body := "# comment\n\nexport TS_FROM_EXPORT=\"value\"\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TS_FROM_EXPORT", "")
+	if err := LoadDotEnv(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("TS_FROM_EXPORT"); got != "value" {
+		t.Fatalf("export line %q", got)
+	}
+}
+
+func TestLoadDotEnvProcessEnvWins(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	if err := os.WriteFile(path, []byte("TS_KEEP=from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TS_KEEP", "from-process")
+	if err := LoadDotEnv(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("TS_KEEP"); got != "from-process" {
+		t.Fatalf("env %q", got)
+	}
+}
+
+func TestLoadDotEnvBadLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	if err := os.WriteFile(path, []byte("TS_BAD\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := LoadDotEnv(path)
+	if err == nil || !strings.Contains(err.Error(), "expected KEY=VALUE") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestUnquoteSingleQuoteInlineComment(t *testing.T) {
+	if got := unquote(`'only' # tail`); got != "only" {
+		t.Fatalf("got %q", got)
+	}
+	if got := unquote(`bare # comment`); got != "bare" {
+		t.Fatalf("got %q", got)
 	}
 }

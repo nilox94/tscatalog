@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"strings"
 	"testing"
 
 	"tailscale.com/client/tailscale/v2"
@@ -53,6 +54,26 @@ func TestPlanEmptyACL(t *testing.T) {
 	}
 	if got["grants"] != "create" {
 		t.Fatalf("%+v", p.Changes)
+	}
+}
+
+func TestPlanTagOwnersUnionListsMissing(t *testing.T) {
+	want := FromCatalog(sampleCatalog())
+	have := &tailscale.ACL{
+		TagOwners: map[string][]string{"tag:server": {"tag:legacy"}},
+	}
+	p := ComputePlan(want, have)
+	var ch Change
+	for _, c := range p.Changes {
+		if c.Name == "tagOwners.tag:server" {
+			ch = c
+		}
+	}
+	if ch.Action != "update" {
+		t.Fatalf("change %+v", ch)
+	}
+	if !strings.Contains(ch.Detail, "tag:legacy") || !strings.Contains(ch.Detail, defaultTagOwner) {
+		t.Fatalf("detail %q", ch.Detail)
 	}
 }
 
