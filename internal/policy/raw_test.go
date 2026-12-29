@@ -3,7 +3,42 @@ package policy
 import (
 	"strings"
 	"testing"
+
+	"github.com/tailscale/hujson"
 )
+
+func TestUnionKeyMergesAndNoops(t *testing.T) {
+	obj := &hujson.Object{}
+	if !unionKey(obj, "tag:server", []string{"a", "b"}) {
+		t.Fatal("new key should change")
+	}
+	if unionKey(obj, "tag:server", []string{"a", "b"}) {
+		t.Fatal("identical union is unchanged")
+	}
+	if !unionKey(obj, "tag:server", []string{"c"}) {
+		t.Fatal("should merge new owner")
+	}
+	bad := &hujson.Object{Members: []hujson.ObjectMember{{
+		Name:  nameValue("bad"),
+		Value: hujson.Value{Value: hujson.String("not-array")},
+	}}}
+	if unionKey(bad, "bad", []string{"y"}) {
+		t.Fatal("scalar value should not union")
+	}
+	if unionKey(obj, "nope", nil) {
+		t.Fatal("empty add is unchanged")
+	}
+}
+
+func TestEnsureObjectRejectsScalar(t *testing.T) {
+	root := &hujson.Object{Members: []hujson.ObjectMember{{
+		Name:  nameValue("tagOwners"),
+		Value: hujson.Value{Value: hujson.String("oops")},
+	}}}
+	if _, _, err := ensureObject(root, "tagOwners"); err == nil || !strings.Contains(err.Error(), "want an object") {
+		t.Fatalf("err %v", err)
+	}
+}
 
 func TestEditPreservesCommentsAndUnknownKeys(t *testing.T) {
 	raw := `{

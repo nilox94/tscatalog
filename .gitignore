@@ -12,3 +12,5 @@ catalog.yaml
 /docs/demo/redact.local
 
 .DS_Store
+
+coverage.out
