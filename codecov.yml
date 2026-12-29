@@ -1,0 +1,82 @@
+# Coverage is grouped by product area with Codecov Components.
+# Paths are globs. A file can belong to several components, so the
+# lifecycle package is split by listing files: a new lifecycle file that
+# is not listed under a component only counts toward the overall total.
+
+coverage:
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+
+component_management:
+  individual_components:
+    - component_id: catalog
+      name: catalog
+      paths: [internal/catalog/**]
+    - component_id: cli
+      name: cli
+      paths: [cmd/tscatalog/**]
+    # Tail and follow. Its own component so the lifecycle average cannot hide it.
+    - component_id: logs
+      name: logs
+      paths: [internal/lifecycle/logs.go]
+    # Local, public, and approval probes.
+    - component_id: health
+      name: health
+      paths: [internal/lifecycle/check.go]
+    - component_id: compose
+      name: compose
+      paths:
+        - internal/lifecycle/compose.go
+        - internal/composeclient/**
+    # Start, stop, reap, status, restart, pid paths, and autostart.
+    - component_id: processes
+      name: processes
+      paths:
+        - internal/lifecycle/autostart*.go
+        - internal/lifecycle/exit.go
+        - internal/lifecycle/group_*.go
+        - internal/lifecycle/launchtable.go
+        - internal/lifecycle/own_*.go
+        - internal/lifecycle/paths.go
+        - internal/lifecycle/restart.go
+        - internal/lifecycle/run*.go
+        - internal/lifecycle/startid_*.go
+        - internal/lifecycle/status*.go
+    - component_id: sync
+      name: sync
+      paths: [internal/syncer/**]
+    - component_id: policy
+      name: policy
+      paths: [internal/policy/**]
+    - component_id: host
+      name: host
+      paths: [internal/host/**]
+    - component_id: api
+      name: api
+      paths: [internal/tsapi/**]
+    # Screen drawing. The program is model.go, live.go, and cmd/cat9s.
+    - component_id: tui-view
+      name: tui-view
+      paths:
+        - internal/tui/view.go
+        - internal/tui/rows.go
+        - internal/tui/keys.go
+    - component_id: tui
+      name: tui
+      paths:
+        - internal/tui/model.go
+        - internal/tui/live.go
+        - cmd/cat9s/**
+    - component_id: style
+      name: style
+      paths: [internal/style/**]
+
+# The PR comment is the part rendered in GitHub. Without "components" in the
+# layout it shows the overall number only.
+comment:
+  layout: "condensed_header, components, condensed_files, condensed_footer"
