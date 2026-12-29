@@ -75,3 +75,8 @@ component_management:
     - component_id: style
       name: style
       paths: [internal/style/**]
+
+# The PR comment is the part rendered in GitHub. Without "components" in the
+# layout it shows the overall number only.
+comment:
+  layout: "condensed_header, components, condensed_files, condensed_footer"
