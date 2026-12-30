@@ -21,6 +21,19 @@ func TestResolvePathExplicit(t *testing.T) {
 	}
 }
 
+func TestResolvePathEnvEvenIfFileMissing(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "absent.yaml")
+	t.Setenv("TSCATALOG_CATALOG", missing)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "cfg"))
+	got, err := ResolvePath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != missing {
+		t.Fatalf("got %q want %q", got, missing)
+	}
+}
+
 func TestResolvePathEnv(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "from-env.yaml")

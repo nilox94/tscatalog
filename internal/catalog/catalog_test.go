@@ -97,8 +97,9 @@ services:
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(path); err == nil {
-		t.Fatal("expected error")
+	want := `service "bad": local "http://0.0.0.0:8080": must bind loopback (127.0.0.1), not 0.0.0.0`
+	if _, err := Load(path); err == nil || err.Error() != want {
+		t.Fatalf("err %v want %q", err, want)
 	}
 }
 
@@ -112,17 +113,9 @@ services:
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(path); err == nil {
-		t.Fatal("expected error")
-	}
-}
-
-func TestPortsEqualNormalizes(t *testing.T) {
-	if !PortsEqual([]string{"443"}, []string{"tcp:443"}) {
-		t.Fatal("443 should equal tcp:443")
-	}
-	if PortsEqual([]string{"tcp:443"}, []string{"tcp:8080"}) {
-		t.Fatal("different ports")
+	want := `service "bad": local "8080": scheme must be http or https`
+	if _, err := Load(path); err == nil || err.Error() != want {
+		t.Fatalf("err %v want %q", err, want)
 	}
 }
 
@@ -167,8 +160,9 @@ services:
 	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(path); err == nil {
-		t.Fatal("expected duplicate label error")
+	want := `service "docs": tailscale label "web" already used by "web"`
+	if _, err := Load(path); err == nil || err.Error() != want {
+		t.Fatalf("err %v want %q", err, want)
 	}
 }
 

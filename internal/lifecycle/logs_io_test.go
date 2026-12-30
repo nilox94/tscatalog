@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,10 +14,51 @@ import (
 	"time"
 )
 
+type rdMutexBuf struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (m *rdMutexBuf) Write(p []byte) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.buf.Write(p)
+}
+
+func (m *rdMutexBuf) String() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.buf.String()
+}
+
 func TestReadTailMissingFile(t *testing.T) {
 	_, err := ReadTail(filepath.Join(t.TempDir(), "missing.log"), 10)
 	if err == nil || err.Error() != "no log file" {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestReadTailKeepsLastNLinesInFileOrder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "many.log")
+	var b strings.Builder
+	for i := range 6 {
+		fmt.Fprintf(&b, "line-%d\n", i+1)
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := ReadTail(path, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"line-4", "line-5", "line-6"}
+	if len(lines) != len(want) {
+		t.Fatalf("got %#v want %#v", lines, want)
+	}
+	for i := range want {
+		if lines[i] != want[i] {
+			t.Fatalf("got %#v want %#v", lines, want)
+		}
 	}
 }
 
@@ -87,6 +129,51 @@ func TestReadSinceAppendAndTruncate(t *testing.T) {
 	}
 }
 
+func TestFollowFilePropagatesWriteError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wfail.log")
+	if err := os.WriteFile(path, []byte("seed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- FollowFile(ctx, path, errWriter{}) }()
+	// FollowFile polls every 200ms; wait for the follow goroutine to seek and enter its loop.
+	time.Sleep(250 * time.Millisecond)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("trigger\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	select {
+	case err := <-done:
+		if err == nil || err.Error() != "write fail" {
+			t.Fatalf("err %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("timeout waiting for write error")
+	}
+}
+
+func TestFollowFileCancelReturnsNilWithoutWaitingForTick(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "idle.log")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := FollowFile(ctx, path, io.Discard); err != nil {
+		t.Fatalf("cancelled follow should return nil, got %v", err)
+	}
+}
+
 func TestFollowFileMissingAndCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -101,9 +188,9 @@ func TestFollowFileSeesAppendedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	var buf bytes.Buffer
+	var out rdMutexBuf
 	done := make(chan error, 1)
-	go func() { done <- FollowFile(ctx, path, &buf) }()
+	go func() { done <- FollowFile(ctx, path, &out) }()
 	time.Sleep(30 * time.Millisecond)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -115,12 +202,13 @@ func TestFollowFileSeesAppendedBytes(t *testing.T) {
 	f.Close()
 	deadline := time.After(2 * time.Second)
 	for {
-		if strings.Contains(buf.String(), "more data") {
+		got := out.String()
+		if strings.Contains(got, "more data") {
 			break
 		}
 		select {
 		case <-deadline:
-			t.Fatalf("buffer %q", buf.String())
+			t.Fatalf("buffer %q", got)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}

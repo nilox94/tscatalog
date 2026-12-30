@@ -80,48 +80,26 @@ func TestDescribePartsCommand(t *testing.T) {
 	}
 }
 
-func TestFormatPS(t *testing.T) {
+func TestFormatPSExactRows(t *testing.T) {
+	row := func(service, id, shape string, state LaunchState, pid int, detail string) string {
+		return fmt.Sprintf("%-16s %-18s %-9s %-10s %-8s %s\n",
+			service, dash(id), dash(shape), state, pidCell(pid), detail)
+	}
+	header := fmt.Sprintf("%-16s %-18s %-9s %-10s %-8s %s\n",
+		"SERVICE", "NAME", "SHAPE", "STATE", "PID", "DETAIL")
+	want := header +
+		row("helper", "", "", LaunchUnwatched, 0, "no status command") +
+		row("stack", "app", "container", LaunchRunning, 0, "healthy") +
+		row("api", "web", "process", LaunchExited, 4042, "exit 2")
 	got := FormatPS([]LaunchStatus{
-		{
-			Service: "helper",
-			State:   LaunchUnwatched,
-			Detail:  "no status command",
-		},
-		{
-			Service: "stack",
-			ID:      "app",
-			Shape:   ShapeContainer,
-			State:   LaunchRunning,
-			Detail:  "healthy",
-		},
+		{Service: "helper", State: LaunchUnwatched, Detail: "no status command"},
+		{Service: "stack", ID: "app", Shape: ShapeContainer, State: LaunchRunning, Detail: "healthy"},
+		{Service: "api", ID: "web", Shape: ShapeProcess, State: LaunchExited, PID: 4042, Detail: "exit 2"},
 	})
-	header := fmt.Sprintf("%-16s %-18s %-9s %-10s %-8s %s", "SERVICE", "NAME", "SHAPE", "STATE", "PID", "DETAIL")
-	if !strings.HasPrefix(got, header+"\n") {
-		t.Fatalf("header:\n%s", got)
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
-	if !strings.Contains(got, "helper") || !strings.Contains(got, "-") {
-		t.Fatalf("external row:\n%s", got)
-	}
-	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("lines %d\n%s", len(lines), got)
-	}
-	if !strings.Contains(lines[1], "helper") || !strings.Contains(lines[1], "-") {
-		t.Fatalf("external %q", lines[1])
-	}
-	// shape and pid of a single unnamed external row are dashes
-	fields := strings.Fields(lines[1])
-	if len(fields) < 5 || fields[1] != "-" || fields[2] != "-" || fields[4] != "-" {
-		t.Fatalf("external fields %v", fields)
-	}
-	cfields := strings.Fields(lines[2])
-	if len(cfields) < 4 || cfields[1] != "app" || cfields[2] != "container" {
-		t.Fatalf("container fields %v", cfields)
-	}
-	if strings.Contains(got, "workload") || strings.Contains(got, "launch") {
-		t.Fatalf("forbidden word:\n%s", got)
-	}
-	if FormatPS(nil) != header+"\n" {
-		t.Fatalf("empty:\n%s", FormatPS(nil))
+	if FormatPS(nil) != header {
+		t.Fatalf("nil rows:\n%s", FormatPS(nil))
 	}
 }

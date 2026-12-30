@@ -12,6 +12,7 @@ import (
 
 	"github.com/nilox94/tscatalog/internal/catalog"
 	"github.com/nilox94/tscatalog/internal/lifecycle"
+	"github.com/nilox94/tscatalog/internal/syncer"
 )
 
 // Loader fetches probes. Prepare runs once per pass; Probe runs per service
@@ -162,7 +163,7 @@ func placeholders(cat *catalog.File) []Row {
 
 // Run is the cat9s screen. It needs a terminal; the caller checks that.
 func Run(ctx context.Context, cat *catalog.File) error {
-	back := live{cat: cat}
+	back := newLive(cat, lifecycle.NewManager(), syncer.Tailnet{})
 	p := tea.NewProgram(newModel(ctx, cat, back, back), tea.WithContext(ctx))
 	_, err := p.Run()
 	return err

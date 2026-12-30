@@ -23,6 +23,41 @@ func TestOrderPutsPublishedFailuresFirst(t *testing.T) {
 	}
 }
 
+func TestNeedsRestartFalseWhenNotFreshOrNoLaunch(t *testing.T) {
+	row := svc("web", true, false)
+	row.Fresh = false
+	if needsRestart(row) {
+		t.Fatal("stale row")
+	}
+	row = svc("web", true, false)
+	row.Service.Launch = nil
+	if needsRestart(row) {
+		t.Fatal("no launch")
+	}
+}
+
+func TestNeedsRestartSkipsUnpublishedUnlessDownAndActionable(t *testing.T) {
+	up := catalog.Service{Name: "stack", Unpublished: true, Local: "http://127.0.0.1:1", Launch: catalog.Launch{{Start: []string{"x"}}}}
+	rep := lifecycle.Report{Bind: ":9", OK: true}
+	if needsRestart(Row{Service: up, Report: rep, Fresh: true, Owned: true}) {
+		t.Fatal("unpublished bind up")
+	}
+	down := catalog.Service{Name: "stack", Unpublished: true, Local: "http://127.0.0.1:1", Launch: catalog.Launch{{Start: []string{"x"}}}}
+	repDown := lifecycle.Report{Bind: "down", OK: false}
+	if !needsRestart(Row{Service: down, Report: repDown, Fresh: true, Owned: true}) {
+		t.Fatal("unpublished down should restart when owned")
+	}
+}
+
+func TestNeedsRestartPublishedSkipsNotOwnedPortHolder(t *testing.T) {
+	row := svc("api", true, false)
+	row.Owned = false
+	row.Report = lifecycle.Report{Bind: ":8080", Local: "busy", OK: false}
+	if needsRestart(row) {
+		t.Fatal("foreign holder")
+	}
+}
+
 func TestOrderFiltersByNameAndVIP(t *testing.T) {
 	web := svc("web", true, true)
 	api := svc("api.internal", true, true)

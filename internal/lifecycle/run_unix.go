@@ -71,7 +71,11 @@ func startDetached(name string, index int, spec catalog.LaunchSpec) error {
 	}
 	go func() { _ = cmd.Wait() }()
 
-	deadline := time.Now().Add(pidfileWait)
+	return waitPidfileOrExit(name, id, pidfile, exitfile)
+}
+
+func waitPidfileOrExit(name, id, pidfile, exitfile string) error {
+	deadline := activeProcsSys.now().Add(pidfileWait)
 	for {
 		if _, err := os.Stat(pidfile); err == nil {
 			return nil
@@ -79,10 +83,10 @@ func startDetached(name string, index int, spec catalog.LaunchSpec) error {
 		if _, err := os.Stat(exitfile); err == nil {
 			return fmt.Errorf("%s", launchExitReason(name, id))
 		}
-		if time.Now().After(deadline) {
+		if activeProcsSys.now().After(deadline) {
 			return fmt.Errorf("reaper did not write a pidfile")
 		}
-		time.Sleep(20 * time.Millisecond)
+		activeProcsSys.sleep(20 * time.Millisecond)
 	}
 }
 
@@ -122,7 +126,7 @@ func stopPID(name string, index int, id string) error {
 }
 
 func killProcessGroup(pid int, sig syscall.Signal) error {
-	err := syscall.Kill(-pid, sig)
+	err := activeProcsSys.kill(-pid, sig)
 	if errors.Is(err, syscall.ESRCH) {
 		return nil
 	}
@@ -130,15 +134,15 @@ func killProcessGroup(pid int, sig syscall.Signal) error {
 }
 
 func processGone(rec pidRecord, d time.Duration) bool {
-	deadline := time.Now().Add(d)
+	deadline := activeProcsSys.now().Add(d)
 	for {
 		if !sameProcess(rec.PID, rec.StartID) {
 			return true
 		}
-		if time.Now().After(deadline) {
+		if activeProcsSys.now().After(deadline) {
 			return false
 		}
-		time.Sleep(20 * time.Millisecond)
+		activeProcsSys.sleep(20 * time.Millisecond)
 	}
 }
 
@@ -189,14 +193,14 @@ func sameProcess(pid int, startID string) bool {
 	if pid <= 0 {
 		return false
 	}
-	err := syscall.Kill(pid, 0)
+	err := activeProcsSys.kill(pid, 0)
 	if err != nil && !errors.Is(err, syscall.EPERM) {
 		return false
 	}
 	if startID == "" {
 		return true
 	}
-	got, err := processStartID(pid)
+	got, err := activeProcsSys.startID(pid)
 	if err != nil || got == "" {
 		return false
 	}

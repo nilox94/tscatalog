@@ -5,9 +5,11 @@ package lifecycle
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -38,7 +40,7 @@ func writeProcessLog(t *testing.T, service, id, body string) {
 
 func TestPrepareJobsErrorsAndSelection(t *testing.T) {
 	s := catalog.Service{Name: "solo"}
-	if _, _, err := prepareJobs(context.Background(), s, "", nil); err == nil || !strings.Contains(err.Error(), "no logs command") {
+	if _, _, err := prepareJobs(context.Background(), s, "", nil); err == nil || err.Error() != "solo: no logs command" {
 		t.Fatalf("empty launch err %v", err)
 	}
 	s = catalog.Service{
@@ -49,7 +51,7 @@ func TestPrepareJobsErrorsAndSelection(t *testing.T) {
 		},
 	}
 	jobs, _, err := prepareJobs(context.Background(), s, "beta", nil)
-	if err == nil || !strings.Contains(err.Error(), `unknown "beta"`) {
+	if err == nil || err.Error() != `mix: unknown "beta"` {
 		t.Fatalf("unknown name err %v", err)
 	}
 	jobs, _, err = prepareJobs(context.Background(), s, "alpha", nil)
@@ -126,9 +128,15 @@ func TestLogsProcessTailAndMultiPrefix(t *testing.T) {
 	if err := Logs(context.Background(), s, "", -1, false, false, &buf, nil); err != nil {
 		t.Fatal(err)
 	}
-	out := buf.String()
-	if !strings.Contains(out, "a | aaa-3") || !strings.Contains(out, "b | bbb-2") {
-		t.Fatalf("multi prefix alignment:\n%s", out)
+	want := []string{
+		"a | aaa-1", "a | aaa-2", "a | aaa-3",
+		"b | bbb-1", "b | bbb-2",
+	}
+	got := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("multi lines got %#v want %#v", got, want)
 	}
 }
 
@@ -166,9 +174,9 @@ func TestLogsProcessFollowCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	var buf bytes.Buffer
+	var out rdMutexBuf
 	errCh := make(chan error, 1)
-	go func() { errCh <- Logs(ctx, s, "", 0, true, false, &buf, nil) }()
+	go func() { errCh <- Logs(ctx, s, "", 0, true, false, &out, nil) }()
 	time.Sleep(30 * time.Millisecond)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -177,10 +185,14 @@ func TestLogsProcessFollowCancel(t *testing.T) {
 	_, _ = f.WriteString("followed\n")
 	f.Close()
 	deadline := time.After(2 * time.Second)
-	for !strings.Contains(buf.String(), "followed") {
+	for {
+		got := out.String()
+		if strings.Contains(got, "followed") {
+			break
+		}
 		select {
 		case <-deadline:
-			t.Fatalf("buf %q", buf.String())
+			t.Fatalf("buf %q", got)
 		case <-time.After(40 * time.Millisecond):
 		}
 	}
@@ -291,12 +303,6 @@ func TestRunJobsCancelSwallowsCancel(t *testing.T) {
 	}
 }
 
-func TestIsCancelViaRunJobs(t *testing.T) {
-	if !isCancel(context.Canceled) || !isCancel(context.DeadlineExceeded) {
-		t.Fatal("isCancel")
-	}
-}
-
 func TestRunJobComposeUnavailable(t *testing.T) {
 	proj := t.TempDir()
 	body := []byte("name: demo\nservices:\n  web:\n    image: nginx:alpine\n")
@@ -348,11 +354,19 @@ func TestPrepareJobsComposeServiceName(t *testing.T) {
 	}
 }
 
-func withComposeLogsHook(t *testing.T, fn func(context.Context, logJob, int, bool, io.Writer) error) {
+type rdFakeComposeLogs struct {
+	fn func(context.Context, logJob, int, bool, io.Writer) error
+}
+
+func (f rdFakeComposeLogs) streamComposeLogs(ctx context.Context, job logJob, _ *composeclient.Client, tail int, follow bool, w io.Writer) error {
+	return f.fn(ctx, job, tail, follow, w)
+}
+
+func rdWithComposeLogs(t *testing.T, fn func(context.Context, logJob, int, bool, io.Writer) error) {
 	t.Helper()
-	prev := composeLogsHook
-	composeLogsHook = fn
-	t.Cleanup(func() { composeLogsHook = prev })
+	prev := rdComposeLogPort
+	rdComposeLogPort = rdFakeComposeLogs{fn: fn}
+	t.Cleanup(func() { rdComposeLogPort = prev })
 }
 
 func TestLogsComposeViaHook(t *testing.T) {
@@ -371,7 +385,7 @@ func TestLogsComposeViaHook(t *testing.T) {
 		}},
 	}
 	dummy := &composeclient.Client{}
-	withComposeLogsHook(t, func(ctx context.Context, j logJob, tail int, follow bool, w io.Writer) error {
+	rdWithComposeLogs(t, func(ctx context.Context, j logJob, tail int, follow bool, w io.Writer) error {
 		_, err := io.WriteString(w, "from-compose\n")
 		return err
 	})
@@ -402,7 +416,7 @@ func TestCaptureComposeAndStreamViaHook(t *testing.T) {
 	}
 	job := logJob{index: 0, spec: spec, kind: catalog.KindCompose, id: "stack", container: "web"}
 	dummy := &composeclient.Client{}
-	withComposeLogsHook(t, func(ctx context.Context, j logJob, tail int, follow bool, w io.Writer) error {
+	rdWithComposeLogs(t, func(ctx context.Context, j logJob, tail int, follow bool, w io.Writer) error {
 		if j.container != "web" {
 			t.Fatalf("container %q", j.container)
 		}
@@ -416,7 +430,7 @@ func TestCaptureComposeAndStreamViaHook(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	out := make(chan string, 2)
-	withComposeLogsHook(t, func(ctx context.Context, j logJob, tail int, follow bool, w io.Writer) error {
+	rdWithComposeLogs(t, func(ctx context.Context, j logJob, tail int, follow bool, w io.Writer) error {
 		_, _ = io.WriteString(w, "streamed\n")
 		<-ctx.Done()
 		return ctx.Err()
@@ -452,7 +466,7 @@ func TestFollowStreamsComposeHook(t *testing.T) {
 			Services: []string{"web"},
 		}},
 	}
-	withComposeLogsHook(t, func(ctx context.Context, j logJob, tail int, follow bool, w io.Writer) error {
+	rdWithComposeLogs(t, func(ctx context.Context, j logJob, tail int, follow bool, w io.Writer) error {
 		_, _ = io.WriteString(w, "compose-stream\n")
 		<-ctx.Done()
 		return ctx.Err()
@@ -553,5 +567,245 @@ loop:
 	}
 	if !hasOut || !hasErr {
 		t.Fatalf("lines %#v", got)
+	}
+}
+
+func TestCaptureLogsKeepsFirstMissingFileError(t *testing.T) {
+	setupLogState(t)
+	s := catalog.Service{
+		Name: "web",
+		Launch: catalog.Launch{
+			{Start: []string{"true"}, Detach: true, Name: "first"},
+			{Start: []string{"true"}, Detach: true, Name: "second"},
+		},
+	}
+	writeProcessLog(t, "web", "second", "only-second\n")
+	lines, files, stream, err := CaptureLogs(context.Background(), s, "", nil)
+	if err == nil || err.Error() != "no log file" {
+		t.Fatalf("err %v", err)
+	}
+	if stream || len(files) != 1 || files[0].Path == "" {
+		t.Fatalf("files %#v stream %v", files, stream)
+	}
+	if len(lines) != 1 || lines[0] != "second | only-second" {
+		t.Fatalf("lines %#v", lines)
+	}
+}
+
+func TestCaptureLogsFileOffsetMatchesSize(t *testing.T) {
+	setupLogState(t)
+	s := catalog.Service{
+		Name: "one",
+		Launch: catalog.Launch{{
+			Start:  []string{"true"},
+			Detach: true,
+		}},
+	}
+	body := "alpha\nbravo\n"
+	writeProcessLog(t, "one", "0", body)
+	_, files, _, err := CaptureLogs(context.Background(), s, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].Offset != int64(len(body)) {
+		t.Fatalf("files %#v", files)
+	}
+}
+
+func TestCaptureLogsComposePropagatesStreamError(t *testing.T) {
+	proj := t.TempDir()
+	body := []byte("name: demo\nservices:\n  web:\n    image: nginx:alpine\n")
+	if err := os.WriteFile(filepath.Join(proj, "compose.yaml"), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := catalog.Service{
+		Name: "stack",
+		Launch: catalog.Launch{{
+			Kind:     "compose",
+			Cwd:      proj,
+			Files:    []string{"compose.yaml"},
+			Services: []string{"web"},
+		}},
+	}
+	rdWithComposeLogs(t, func(ctx context.Context, j logJob, tail int, follow bool, w io.Writer) error {
+		return fmt.Errorf("compose stream failed")
+	})
+	_, _, stream, err := CaptureLogs(context.Background(), s, "", &composeclient.Client{})
+	if !stream || err == nil || err.Error() != "compose stream failed" {
+		t.Fatalf("stream %v err %v", stream, err)
+	}
+}
+
+func TestFollowStreamsReturnsNoLogsCommandError(t *testing.T) {
+	s := catalog.Service{
+		Name: "ext",
+		Launch: catalog.Launch{{
+			Start: []string{"true"},
+		}},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	err := FollowStreams(ctx, s, "", make(chan string, 1))
+	if err == nil || err.Error() != "ext: no logs command" {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestLogsProcessTailZeroPrintsNothingBeforeFollow(t *testing.T) {
+	setupLogState(t)
+	s := catalog.Service{
+		Name: "tailzero",
+		Launch: catalog.Launch{{
+			Start:  []string{"true"},
+			Detach: true,
+		}},
+	}
+	writeProcessLog(t, "tailzero", "0", "skip-me\n")
+	var out rdMutexBuf
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = Logs(ctx, s, "", 0, false, false, &out, nil) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	if out.String() != "" {
+		t.Fatalf("tail 0 should not replay file: %q", out.String())
+	}
+}
+
+func TestPrepareJobsRejectsInvalidLaunchKind(t *testing.T) {
+	s := catalog.Service{
+		Name: "bad",
+		Launch: catalog.Launch{{
+			Start: []string{"true"},
+			Kind:  "nope",
+		}},
+	}
+	_, _, err := prepareJobs(context.Background(), s, "", nil)
+	if err == nil || !strings.Contains(err.Error(), "bad:") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestPrepareJobsComposeUnknownServiceExactError(t *testing.T) {
+	proj := t.TempDir()
+	body := []byte("name: demo\nservices:\n  web:\n    image: nginx:alpine\n")
+	if err := os.WriteFile(filepath.Join(proj, "compose.yaml"), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec := catalog.LaunchSpec{
+		Kind:     "compose",
+		Cwd:      proj,
+		Files:    []string{"compose.yaml"},
+		Services: []string{"web"},
+	}
+	s := catalog.Service{Name: "app", Launch: catalog.Launch{spec}}
+	_, _, err := prepareJobs(context.Background(), s, "api", &composeclient.Client{})
+	if err == nil || err.Error() != `app: unknown "api"` {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestLogsTailSetMessageOnceForExternal(t *testing.T) {
+	s := catalog.Service{
+		Name: "ext",
+		Launch: catalog.Launch{
+			{Start: []string{"true"}, Logs: []string{"echo", "one"}},
+			{Start: []string{"true"}, Logs: []string{"echo", "two"}},
+		},
+	}
+	var buf bytes.Buffer
+	if err := Logs(context.Background(), s, "", 3, false, true, &buf, nil); err != nil {
+		t.Fatal(err)
+	}
+	count := strings.Count(buf.String(), "external logs ignore --tail")
+	if count != 1 {
+		t.Fatalf("message count %d:\n%s", count, buf.String())
+	}
+}
+
+func TestLogsExternalArgvFailureReturnsExitError(t *testing.T) {
+	s := catalog.Service{
+		Name: "ext",
+		Launch: catalog.Launch{{
+			Start: []string{"true"},
+			Logs:  []string{"sh", "-c", "exit 9"},
+		}},
+	}
+	var buf bytes.Buffer
+	err := Logs(context.Background(), s, "", 0, false, false, &buf, nil)
+	if err == nil {
+		t.Fatal("expected exit error")
+	}
+	if !strings.Contains(err.Error(), "exit status") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestCaptureLogsExternalWithoutLogsCommandRecordsFirstError(t *testing.T) {
+	s := catalog.Service{
+		Name: "mix",
+		Launch: catalog.Launch{
+			{Start: []string{"true"}, Logs: []string{"echo", "ok"}},
+			{Start: []string{"true"}},
+		},
+	}
+	lines, _, stream, err := CaptureLogs(context.Background(), s, "", nil)
+	if err == nil || err.Error() != "mix: no logs command" {
+		t.Fatalf("err %v", err)
+	}
+	if !stream || len(lines) != 1 || lines[0] != "0 | ok" {
+		t.Fatalf("lines %#v stream %v", lines, stream)
+	}
+}
+
+func TestFollowStreamsSurfacesComposeStreamError(t *testing.T) {
+	proj := t.TempDir()
+	body := []byte("name: demo\nservices:\n  web:\n    image: nginx:alpine\n")
+	if err := os.WriteFile(filepath.Join(proj, "compose.yaml"), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := catalog.Service{
+		Name: "stack",
+		Launch: catalog.Launch{{
+			Kind:     "compose",
+			Cwd:      proj,
+			Files:    []string{"compose.yaml"},
+			Services: []string{"web"},
+		}},
+	}
+	rdWithComposeLogs(t, func(ctx context.Context, j logJob, tail int, follow bool, w io.Writer) error {
+		return fmt.Errorf("compose follow failed")
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := FollowStreams(ctx, s, "", make(chan string, 1))
+	if err == nil || err.Error() != "compose follow failed" {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestLogsMissingProcessLogReturnsNoLogFile(t *testing.T) {
+	setupLogState(t)
+	s := catalog.Service{
+		Name: "solo",
+		Launch: catalog.Launch{{
+			Start:  []string{"true"},
+			Detach: true,
+		}},
+	}
+	var buf bytes.Buffer
+	err := Logs(context.Background(), s, "", 10, false, false, &buf, nil)
+	if err == nil || err.Error() != "no log file" {
+		t.Fatalf("err %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("buf %q", buf.String())
+	}
+}
+
+func TestLockedWriterWithNilMutexStillWrites(t *testing.T) {
+	var buf bytes.Buffer
+	lw := &lockedWriter{w: &buf, mu: nil}
+	if _, err := lw.Write([]byte("ok")); err != nil || buf.String() != "ok" {
+		t.Fatalf("buf %q err %v", buf.String(), err)
 	}
 }

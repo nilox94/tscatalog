@@ -11,10 +11,23 @@ import (
 	"github.com/nilox94/tscatalog/internal/catalog"
 )
 
+// Runner runs the tailscale CLI; tests inject a fake.
+type Runner func(ctx context.Context, bin string, args ...string) ([]byte, error)
+
+var defaultRunner Runner = func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return out, fmt.Errorf("tailscale %s: %w\n%s", strings.Join(args, " "), err, bytes.TrimSpace(out))
+	}
+	return out, nil
+}
+
 // CLI talks to the local tailscaled via the tailscale CLI.
 // Serve mappings are host-local; they are not in the control-plane API.
 type CLI struct {
 	Bin string
+	Run Runner // nil uses defaultRunner
 }
 
 func (c CLI) bin() string {
@@ -25,12 +38,11 @@ func (c CLI) bin() string {
 }
 
 func (c CLI) run(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, c.bin(), args...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return out, fmt.Errorf("tailscale %s: %w\n%s", strings.Join(args, " "), err, bytes.TrimSpace(out))
+	r := c.Run
+	if r == nil {
+		r = defaultRunner
 	}
-	return out, nil
+	return r(ctx, c.bin(), args...)
 }
 
 // jsonPayload drops CLI stderr warnings mixed into CombinedOutput
