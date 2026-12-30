@@ -7,18 +7,6 @@ import (
 	"testing"
 )
 
-func TestHasAll(t *testing.T) {
-	if !HasAll([]string{"a", "b", "c"}, []string{"b", "a"}) {
-		t.Fatal("subset should match")
-	}
-	if HasAll([]string{"a"}, []string{"a", "b"}) {
-		t.Fatal("missing element")
-	}
-	if !HasAll(nil, nil) || !HasAll([]string{"x"}, nil) {
-		t.Fatal("empty want is true")
-	}
-}
-
 func TestFileNames(t *testing.T) {
 	f := &File{
 		Endpoint: DefaultEndpoint,

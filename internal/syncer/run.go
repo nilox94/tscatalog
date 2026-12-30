@@ -57,3 +57,12 @@ func PublishedNames(cat *catalog.File, names []string) []string {
 	}
 	return out
 }
+
+// Tailnet is the Publisher of this machine: the Tailscale API and local
+// tailscale CLI, configured from the environment.
+type Tailnet struct{}
+
+// Republish runs VIP, Serve, and advertise for catalog names.
+func (Tailnet) Republish(ctx context.Context, cat *catalog.File, names []string, w io.Writer) error {
+	return RepublishNames(ctx, cat, names, w)
+}

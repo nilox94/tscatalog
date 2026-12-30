@@ -6,6 +6,14 @@ import (
 	"testing"
 )
 
+func TestStateRootUsesXDGWhenSet(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/tmp/xdg-test-root")
+	got, err := stateRoot()
+	if err != nil || got != "/tmp/xdg-test-root/tscatalog" {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
 func TestStateRootXDG(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)

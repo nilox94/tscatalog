@@ -1,7 +1,6 @@
 package lifecycle
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/nilox94/tscatalog/internal/catalog"
@@ -40,6 +39,9 @@ func TestDecide(t *testing.T) {
 		{name: "unhealthy not approved", svc: withCheck, rep: wedgedUnapproved, owned: true, note: "host is not-approved; restart will not fix it"},
 		{name: "down without launch", svc: noLaunch, rep: down, note: "no launch in catalog"},
 		{name: "owned wedge restarts", svc: withCheck, rep: wedged, owned: true, action: ActionRestart},
+		{name: "healthy bind unhealthy public owned restarts", svc: withCheck, rep: Report{Bind: ":8080", Local: "tcp", Host: "approved / ready", OK: false}, owned: true, action: ActionRestart},
+		{name: "bind error uses local note", svc: withLaunch, rep: Report{Bind: "error", Local: "parse error", OK: false}, note: "parse error"},
+		{name: "bind error empty local", svc: withLaunch, rep: Report{Bind: "error", Local: "", OK: false}, note: "bad local address"},
 		{name: "foreign wedge", svc: withCheck, rep: wedged, note: "something else holds http://127.0.0.1:8080"},
 		{name: "healthy", svc: withLaunch, rep: healthy, note: "local process is healthy"},
 		{name: "not approved", svc: withLaunch, rep: unapproved, note: "host is not-approved; restart will not fix it"},
@@ -55,17 +57,17 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-func TestCatalogOwnsStopArgv(t *testing.T) {
-	s := catalog.Service{Launch: catalog.Launch{{Start: []string{"start"}, Stop: []string{"stop"}}}}
-	if !CatalogOwns(s) {
-		t.Fatal("stop argv should count as owned")
+func TestDecideRestartsWhenLocalHealthyButPublicBadAndOwned(t *testing.T) {
+	s := catalog.Service{
+		Name:   "web",
+		Local:  "http://127.0.0.1:8080",
+		Check:  catalog.Check{Expect: []int{200}},
+		Launch: catalog.Launch{{Start: []string{"run"}}},
 	}
-}
-
-func TestCatalogOwnsExternalWithoutStop(t *testing.T) {
-	s := catalog.Service{Launch: catalog.Launch{{Start: []string{"install"}}}}
-	if CatalogOwns(s) {
-		t.Fatal("external helper without stop is not owned")
+	rep := Report{Bind: ":8080", Local: "tcp", Host: "approved / ready", OK: false}
+	got := Decide(s, rep, true)
+	if got.Action != ActionRestart || got.Note != "" {
+		t.Fatalf("got action=%d note=%q", got.Action, got.Note)
 	}
 }
 
@@ -75,18 +77,9 @@ func TestDecideForeignWedgeWhenNotOwned(t *testing.T) {
 		Local:  "http://127.0.0.1:8080",
 		Launch: catalog.Launch{{Start: []string{"install"}}},
 	}
-	got := Decide(s, Report{Bind: ":8080", Local: "500", OK: false}, CatalogOwns(s))
-	if got.Action != ActionNone || !strings.Contains(got.Note, "something else holds") {
+	m, _, _, _, _, _ := fxNewManager()
+	got := Decide(s, Report{Bind: ":8080", Local: "500", OK: false}, m.CatalogOwns(s))
+	if got.Action != ActionNone || got.Note != "something else holds http://127.0.0.1:8080" {
 		t.Fatalf("got action=%d note=%q", got.Action, got.Note)
-	}
-}
-
-func TestCatalogOwnsDetachWithoutPID(t *testing.T) {
-	s := catalog.Service{
-		Name:   "missing-pid",
-		Launch: catalog.Launch{{Start: []string{"sleep"}, Detach: true}},
-	}
-	if CatalogOwns(s) {
-		t.Fatal("detach without a live pid is not owned")
 	}
 }

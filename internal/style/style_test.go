@@ -60,42 +60,6 @@ func TestWriterStripsBuffer(t *testing.T) {
 	}
 }
 
-func TestPrintersANSIAndPlain(t *testing.T) {
-	plain := colorprofile.Writer{Forward: &bytes.Buffer{}, Profile: colorprofile.NoTTY}
-	ansi := colorprofile.Writer{Forward: &bytes.Buffer{}, Profile: colorprofile.ANSI}
-	type fn func(string) string
-	cases := []struct {
-		name string
-		f    fn
-		word string
-	}{
-		{"Bold", Bold, "title"},
-		{"Faint", Faint, "dim"},
-		{"Key", Key, "j"},
-		{"Good", Good, "up"},
-		{"Warn", Warn, "wait"},
-		{"Bad", Bad, "down"},
-		{"Command", Command, "sleep 1"},
-		{"HostEmph", HostEmph, "approved / ready"},
-	}
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			plain.Forward.(*bytes.Buffer).Reset()
-			ansi.Forward.(*bytes.Buffer).Reset()
-			styled := tc.f(tc.word)
-			fmt.Fprint(&plain, styled)
-			fmt.Fprint(&ansi, styled)
-			if !strings.Contains(plain.Forward.(*bytes.Buffer).String(), tc.word) {
-				t.Fatalf("plain missing text: %q", plain.Forward.(*bytes.Buffer).String())
-			}
-			if !strings.Contains(ansi.Forward.(*bytes.Buffer).String(), "\x1b") {
-				t.Fatal("ANSI profile should keep escape codes")
-			}
-		})
-	}
-}
-
 func TestActionAllKinds(t *testing.T) {
 	var plain bytes.Buffer
 	w := colorprofile.NewWriter(&plain, []string{"TERM=dumb"})

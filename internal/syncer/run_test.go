@@ -15,8 +15,13 @@ func TestPublishedNames(t *testing.T) {
 	}
 }
 
-func TestRepublishNamesEmpty(t *testing.T) {
+func TestRepublishNamesEmptyListReturnsWithoutConfiguredClient(t *testing.T) {
+	t.Setenv("TS_API_KEY", "")
+	t.Setenv("TS_OAUTH_CLIENT_ID", "")
 	if err := RepublishNames(context.Background(), sampleCatalog(), nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := RepublishNames(context.Background(), sampleCatalog(), []string{}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 }

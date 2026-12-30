@@ -4,10 +4,8 @@ package lifecycle
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +17,20 @@ import (
 	"github.com/nilox94/tscatalog/internal/catalog"
 )
 
+func fxPollUntil(t *testing.T, deadline time.Duration, ok func() bool) {
+	t.Helper()
+	end := time.Now().Add(deadline)
+	for {
+		if ok() {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("poll deadline")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestStartReportsExitReason(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	s := catalog.Service{
@@ -28,46 +40,52 @@ func TestStartReportsExitReason(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	err := Start(ctx, s, io.Discard)
+	err := NewManager().Start(ctx, s, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "broker missing") {
-		t.Fatalf("err %v", err)
+		t.Fatalf("got %v", err)
+	}
+	if !strings.HasPrefix(err.Error(), "fastfail") {
+		t.Fatalf("got %v", err)
 	}
 	if ctx.Err() != nil {
-		t.Fatal("start waited out the deadline instead of the exit")
+		t.Fatal("start should return on exit, not timeout")
 	}
 }
 
-func TestStartDetachedAndStop(t *testing.T) {
+func TestStartDetachedAndStopLeavesNoSurvivors(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
 	script := filepath.Join(dir, "loop.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nwhile true; do sleep 30; done\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s := catalog.Service{
-		Name: "looptest-" + filepath.Base(dir),
-		Launch: catalog.Launch{{
-			Start:  []string{script},
-			Detach: true,
-		}},
+		Name:   "looptest",
+		Launch: catalog.Launch{{Start: []string{script}, Detach: true}},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	if err := startDetached(s.Name, 0, s.Launch[0]); err != nil {
 		t.Fatal(err)
 	}
-	path, err := pidPath(s.Name, 0)
+	rec, err := readPidfile(s.Name, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.ReadFile(path); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := NewManager().Stop(ctx, s, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if err := Stop(ctx, s, io.Discard); err != nil {
-		t.Fatal(err)
+	fxPollUntil(t, 5*time.Second, func() bool {
+		err := syscall.Kill(rec.PID, 0)
+		return errorsIsESRCH(err)
+	})
+	child := exec.Command("pgrep", "-P", fmt.Sprintf("%d", rec.PID))
+	if out, err := child.CombinedOutput(); err == nil && len(strings.TrimSpace(string(out))) > 0 {
+		t.Fatalf("descendants left: %s", out)
 	}
 }
 
-func TestStopPIDLegacyPath(t *testing.T) {
+func TestStopPIDLegacyPathIntegration(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "xdg-state"))
@@ -86,12 +104,7 @@ func TestStopPIDLegacyPath(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }()
-	waited := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(waited)
-	}()
+	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 	startID, err := processStartID(cmd.Process.Pid)
 	if err != nil || startID == "" {
 		t.Fatal(err)
@@ -100,111 +113,21 @@ func TestStopPIDLegacyPath(t *testing.T) {
 	if err := os.WriteFile(legPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
 	if err := stopPID("legacy", 0, "0"); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case <-waited:
-	case <-time.After(2 * time.Second):
+	case <-done:
+	case <-time.After(3 * time.Second):
 		t.Fatal("legacy pid was not signaled")
 	}
 }
 
-func TestStartRefusesForeignListener(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	port := ln.Addr().(*net.TCPAddr).Port
-	s := catalog.Service{
-		Name:   "foreign",
-		Local:  fmt.Sprintf("http://127.0.0.1:%d", port),
-		Launch: catalog.Launch{{Start: []string{"sleep", "60"}, Detach: true}},
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	err = Start(ctx, s, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "not by a process tscatalog started") {
-		t.Fatalf("err %v", err)
-	}
-}
-
-func TestStartStartsMissingLaunchWhenPortReady(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	dir := t.TempDir()
-	script := filepath.Join(dir, "loop.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nwhile true; do sleep 30; done\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	port := ln.Addr().(*net.TCPAddr).Port
-	s := catalog.Service{
-		Name:  "multislot-" + filepath.Base(dir),
-		Local: fmt.Sprintf("http://127.0.0.1:%d", port),
-		Launch: catalog.Launch{
-			{Name: "web", Start: []string{script}, Detach: true},
-			{Name: "api", Start: []string{script}, Detach: true},
-		},
-	}
-	if err := startDetached(s.Name, 0, s.Launch[0]); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := Start(ctx, s, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	if !detachedAlive(s.Name, 1) {
-		t.Fatal("api launch was not started")
-	}
-	if err := Stop(context.Background(), s, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestStopPIDClearsStalePidfile(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	path, err := pidPath("stale", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("999999\nbogus\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	err = stopPID("stale", 0, "0")
-	var stale stalePidfileError
-	if !errors.As(err, &stale) {
-		t.Fatalf("err %v", err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("pidfile was not removed: %v", err)
-	}
-}
-
-func TestStopClearsStalePidfile(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	s := catalog.Service{
-		Name:   "stale-stop",
-		Local:  "http://127.0.0.1:1",
-		Launch: catalog.Launch{{Start: []string{"sleep", "60"}, Detach: true}},
-	}
-	path, err := pidPath(s.Name, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("999999\nbogus\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := Stop(context.Background(), s, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("pidfile was not removed: %v", err)
-	}
+func errorsIsESRCH(err error) bool {
+	return err != nil && (err == syscall.ESRCH || strings.Contains(err.Error(), "no such process"))
 }

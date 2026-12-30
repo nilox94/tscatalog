@@ -186,6 +186,45 @@ func TestMergeAddsGrantWithoutCatchAll(t *testing.T) {
 	}
 }
 
+func TestMergeAndEditIdempotent(t *testing.T) {
+	want := FromCatalog(sampleCatalog())
+	have := &tailscale.ACL{
+		TagOwners: map[string][]string{"tag:other": {"autogroup:admin"}},
+		SSH: []tailscale.ACLSSH{{
+			Action: "accept", Source: []string{"autogroup:member"},
+			Destination: []string{"autogroup:self"}, Users: []string{"root"},
+		}},
+	}
+	raw := `{
+  "ssh": [{"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:self"], "users": ["root"]}],
+  "tagOwners": {"tag:other": ["autogroup:admin"]}
+}
+`
+	out1, err := Edit(raw, want, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out2, err := Edit(out1, want, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out1 != out2 {
+		t.Fatalf("Edit not idempotent:\nfirst %q\nsecond %q", out1, out2)
+	}
+	merged := Merge(have, want)
+	again := Merge(merged, want)
+	if merged.TagOwners["tag:other"][0] != "autogroup:admin" {
+		t.Fatal("lost foreign tagOwners")
+	}
+	if len(again.SSH) != 1 || again.SSH[0].Action != "accept" {
+		t.Fatal("lost SSH on second merge")
+	}
+	p := ComputePlan(want, again)
+	if p.NeedsApply() {
+		t.Fatalf("second merge should need no apply: %+v", p.Changes)
+	}
+}
+
 func TestMergeDoesNotMutateInput(t *testing.T) {
 	have := &tailscale.ACL{
 		TagOwners: map[string][]string{"tag:server": {}},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/acarl005/stripansi"
@@ -378,4 +379,260 @@ func testModel(rows []Row) model {
 		m.selected = rows[0].Service.Name
 	}
 	return m
+}
+
+// runMsgs applies messages and runs any returned commands synchronously.
+func runMsgs(m model, msgs ...tea.Msg) model {
+	for _, msg := range msgs {
+		var cmd tea.Cmd
+		m, cmd = applyMsg(m, msg)
+		m = drain(m, cmd)
+	}
+	return m
+}
+
+func applyMsg(m model, msg tea.Msg) (model, tea.Cmd) {
+	updated, cmd := m.Update(msg)
+	return updated.(model), cmd
+}
+
+func drain(m model, cmd tea.Cmd) model {
+	for cmd != nil {
+		msg, ok := runCmdNow(cmd)
+		if !ok {
+			return m
+		}
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range batch {
+				m = drain(m, c)
+			}
+			cmd = nil
+			continue
+		}
+		m, cmd = applyMsg(m, msg)
+	}
+	return m
+}
+
+// runCmdNow runs immediate tea.Cmd functions; tea.Tick waits and is skipped in tests.
+func runCmdNow(cmd tea.Cmd) (tea.Msg, bool) {
+	if cmd == nil {
+		return nil, false
+	}
+	type result struct {
+		msg tea.Msg
+	}
+	ch := make(chan result, 1)
+	go func() { ch <- result{cmd()} }()
+	select {
+	case r := <-ch:
+		return r.msg, true
+	case <-time.After(5 * time.Millisecond):
+		return nil, false
+	}
+}
+
+func TestTickReloadsOnlyWhenIdle(t *testing.T) {
+	loader := &fakeLoader{}
+	m := newModel(context.Background(), &catalog.File{Endpoint: catalog.DefaultEndpoint, Services: []catalog.Service{
+		{Name: "web", Local: "http://127.0.0.1:1", Launch: catalog.Launch{{Start: []string{"x"}}}},
+	}}, loader, &fakeRun{})
+	m.loading = false
+	m.busy = false
+	m.probeGen = 1
+	got := runMsgs(m, tickMsg{})
+	if got.probeGen != 2 {
+		t.Fatalf("gen %d", got.probeGen)
+	}
+	if loader.prepares != 1 {
+		t.Fatalf("prepares %d", loader.prepares)
+	}
+
+	busy := testModel([]Row{svc("web", true, true)})
+	busy.loader = loader
+	busy.busy = true
+	busy.loading = false
+	before := busy.probeGen
+	preps := loader.prepares
+	got = runMsgs(busy, tickMsg{})
+	if got.probeGen != before || loader.prepares != preps {
+		t.Fatalf("busy tick reloaded gen %d prepares %d", got.probeGen, loader.prepares)
+	}
+
+	loading := testModel([]Row{svc("web", true, true)})
+	loading.loader = loader
+	loading.loading = true
+	preps = loader.prepares
+	got = runMsgs(loading, tickMsg{})
+	if got.loading != true || loader.prepares != preps {
+		t.Fatalf("loading tick should not prepare")
+	}
+}
+
+func TestBusyBlocksSecondRestart(t *testing.T) {
+	run := &fakeRun{}
+	m := testModel([]Row{svc("web", true, false)})
+	m.runner = run
+	next, cmd := m.onKey("r")
+	if cmd == nil || !next.busy {
+		t.Fatal("expected busy restart cmd")
+	}
+	_, cmd2 := next.onKey("r")
+	if cmd2 != nil {
+		t.Fatal("second restart should be blocked")
+	}
+	got := drain(next, cmd)
+	if len(run.restarts) != 1 || run.restarts[0] != "web" {
+		t.Fatalf("restarts %v", run.restarts)
+	}
+	if got.busy {
+		t.Fatal("action should clear busy")
+	}
+}
+
+func TestStopCallsRunnerForSelectedOnly(t *testing.T) {
+	run := &fakeRun{}
+	m := testModel([]Row{svc("web", true, true), svc("api", true, true)})
+	m.runner = run
+	m.selected = "api"
+	next, cmd := m.onKey("x")
+	if cmd == nil {
+		t.Fatal("expected stop cmd")
+	}
+	_ = drain(next, cmd)
+	if len(run.stops) != 1 || run.stops[0] != "api" {
+		t.Fatalf("stops %v", run.stops)
+	}
+}
+
+func TestRunnerErrorReloadsTable(t *testing.T) {
+	loader := &fakeLoader{}
+	run := &fakeRun{fail: errString("nope")}
+	m := newModel(context.Background(), &catalog.File{Endpoint: catalog.DefaultEndpoint, Services: []catalog.Service{
+		{Name: "web", Local: "http://127.0.0.1:1", Launch: catalog.Launch{{Start: []string{"x"}}}},
+	}}, loader, run)
+	m.rows = []Row{svc("web", true, false)}
+	m.loading = false
+	m.placed = true
+	m.selected = "web"
+	next, cmd := m.onKey("r")
+	got := drain(next, cmd)
+	if got.errText == "" {
+		t.Fatal("error should open panel")
+	}
+	if loader.prepares == 0 {
+		t.Fatal("should reload after action")
+	}
+}
+
+func TestEscFromLogViewReturnsToTable(t *testing.T) {
+	m := testModel([]Row{svc("web", true, true)})
+	m.logView = true
+	m.logLines = []string{"line"}
+	next, cmd := m.onKey("esc")
+	if cmd != nil {
+		t.Fatalf("cmd %v", cmd)
+	}
+	if next.logView {
+		t.Fatal("should leave log view")
+	}
+}
+
+func TestLogsBlockedShowsStatus(t *testing.T) {
+	extOnly := catalog.Service{
+		Name: "ext", Local: "http://127.0.0.1:1",
+		Launch: catalog.Launch{{Kind: "external", Start: []string{"run"}}},
+	}
+	m := testModel([]Row{{Service: extOnly, Report: lifecycle.Report{OK: true}, Fresh: true}})
+	next, cmd := m.onKey("l")
+	if cmd != nil {
+		t.Fatal("should not load logs")
+	}
+	if next.status != "ext: no logs command" {
+		t.Fatalf("status %q", next.status)
+	}
+}
+
+func TestAppendLogsCapsAndUnpins(t *testing.T) {
+	m := testModel(nil)
+	m.height = 10
+	m.logLines = make([]string, 1999)
+	m.logStick = false
+	m.logOffset = 100
+	m.appendLogs([]string{"new"})
+	if len(m.logLines) != 2000 {
+		t.Fatalf("len %d", len(m.logLines))
+	}
+	m.appendLogs([]string{"overflow"})
+	if len(m.logLines) != 2000 || m.logLines[len(m.logLines)-1] != "overflow" {
+		t.Fatalf("tail %q", m.logLines[len(m.logLines)-1])
+	}
+	if m.logOffset != 99 {
+		t.Fatalf("offset %d", m.logOffset)
+	}
+	m.logStick = true
+	m.appendLogs([]string{"tail"})
+	lines := filterLogLines(m.logLines, "")
+	maxOff := len(lines) - m.logBody()
+	if m.logOffset != maxOff {
+		t.Fatalf("stick offset %d max %d", m.logOffset, maxOff)
+	}
+}
+
+func TestStatusFrom(t *testing.T) {
+	tests := map[string]string{
+		"":           "done",
+		"only":       "only",
+		"a\nb\nc":     "c",
+		"  spaced  ":  "spaced",
+	}
+	for in, want := range tests {
+		if got := statusFrom(in); got != want {
+			t.Fatalf("%q: got %q", in, got)
+		}
+	}
+}
+
+func TestNextLogName(t *testing.T) {
+	names := []string{"a", "b", "c"}
+	if nextLogName("", names) != "a" {
+		t.Fatal("empty cur")
+	}
+	if nextLogName("a", names) != "b" {
+		t.Fatal("a->b")
+	}
+	if nextLogName("c", names) != "" {
+		t.Fatal("c wraps empty")
+	}
+	if nextLogName("missing", names) != "a" {
+		t.Fatal("unknown resets")
+	}
+}
+
+func TestIsPrintableRejectsMultiRune(t *testing.T) {
+	if isPrintable("ab") {
+		t.Fatal("two runes")
+	}
+	if !isPrintable("x") {
+		t.Fatal("single printable")
+	}
+}
+
+func TestDropLastUnicode(t *testing.T) {
+	if dropLast("café") != "caf" {
+		t.Fatalf("got %q", dropLast("café"))
+	}
+}
+
+type fakeLoader struct {
+	prepares int
+}
+
+func (f *fakeLoader) Prepare(context.Context) (probePrep, error) {
+	f.prepares++
+	return probePrep{}, nil
+}
+
+func (f *fakeLoader) Probe(context.Context, probePrep, catalog.Service) Row {
+	return Row{Service: catalog.Service{Name: "stub"}, Fresh: true}
 }

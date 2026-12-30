@@ -88,11 +88,42 @@ func TestLoadDotEnvBadLine(t *testing.T) {
 	}
 }
 
+func TestLoadDotEnvSetsLineNumberOnBadLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	body := "TS_OK=1\nTS_BAD\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := LoadDotEnv(path)
+	if err == nil || err.Error() != path+":2: expected KEY=VALUE" {
+		t.Fatalf("err %v", err)
+	}
+}
+
 func TestUnquoteSingleQuoteInlineComment(t *testing.T) {
 	if got := unquote(`'only' # tail`); got != "only" {
 		t.Fatalf("got %q", got)
 	}
 	if got := unquote(`bare # comment`); got != "bare" {
 		t.Fatalf("got %q", got)
+	}
+	if got := unquote(`"open only`); got != `"open only` {
+		t.Fatalf("unclosed quote left intact: %q", got)
+	}
+	if got := unquote(`'x' trailing`); got != `'x' trailing` {
+		t.Fatalf("quoted without comment suffix: %q", got)
+	}
+}
+
+func TestNewClientDefaultsTailnetWhenUnset(t *testing.T) {
+	t.Setenv("TS_API_KEY", "k")
+	t.Setenv("TS_TAILNET", "")
+	c, err := NewClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Tailnet != "-" {
+		t.Fatalf("tailnet %q", c.Tailnet)
 	}
 }
