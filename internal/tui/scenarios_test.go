@@ -1,10 +1,10 @@
 package tui
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"context"
 	"strings"
 	"testing"
-	tea "charm.land/bubbletea/v2"
 
 	"github.com/nilox94/tscatalog/internal/catalog"
 	"github.com/nilox94/tscatalog/internal/composeclient"

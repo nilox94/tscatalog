@@ -80,6 +80,22 @@ func TestDescribePartsCommand(t *testing.T) {
 	}
 }
 
+func TestFormatPSDashEmptyNameAndZeroPID(t *testing.T) {
+	got := FormatPS([]LaunchStatus{{
+		Service: "solo",
+		State:   LaunchRunning,
+		Detail:  "up",
+	}})
+	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines %d", len(lines))
+	}
+	fields := strings.Fields(lines[1])
+	if len(fields) < 5 || fields[1] != "-" || fields[2] != "-" || fields[4] != "-" {
+		t.Fatalf("row fields %v", fields)
+	}
+}
+
 func TestFormatPSExactRows(t *testing.T) {
 	row := func(service, id, shape string, state LaunchState, pid int, detail string) string {
 		return fmt.Sprintf("%-16s %-18s %-9s %-10s %-8s %s\n",

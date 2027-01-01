@@ -124,6 +124,32 @@ func TestStopPIDSIGTERMToProcessGroup(t *testing.T) {
 	}
 }
 
+func TestStopPIDSIGKILLAfterStopGraceDuration(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := os.WriteFile(mustPidPath(t, "hard", 0), []byte("400\nsid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Unix(0, 0)
+	now := start
+	var sigKillAt time.Time
+	restore := swapProcsSys(procsSys{
+		kill: func(pid int, sig syscall.Signal) error {
+			if sig == syscall.SIGKILL {
+				sigKillAt = now
+			}
+			return nil
+		},
+		startID: func(pid int) (string, error) { return "sid", nil },
+		now:     func() time.Time { return now },
+		sleep:   func(d time.Duration) { now = now.Add(d) },
+	})
+	defer restore()
+	_ = stopPID("hard", 0, "0")
+	if sigKillAt.Sub(start) < stopGrace {
+		t.Fatalf("SIGKILL at %v want >= %v after start", sigKillAt.Sub(start), stopGrace)
+	}
+}
+
 func TestStopPIDSIGKILLAfterGrace(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	if err := os.WriteFile(mustPidPath(t, "hard", 0), []byte("400\nsid\n"), 0o600); err != nil {
@@ -137,8 +163,8 @@ func TestStopPIDSIGKILLAfterGrace(t *testing.T) {
 			return nil
 		},
 		startID: func(pid int) (string, error) { return "sid", nil },
-		now: func() time.Time { return now },
-		sleep: func(d time.Duration) { now = now.Add(d) },
+		now:     func() time.Time { return now },
+		sleep:   func(d time.Duration) { now = now.Add(d) },
 	})
 	defer restore()
 

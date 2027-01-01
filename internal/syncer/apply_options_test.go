@@ -101,7 +101,7 @@ func (s *stubHost) GetConfig(context.Context) (*catalog.ServeFile, error) {
 	return &catalog.ServeFile{Services: map[string]catalog.ServeService{}}, nil
 }
 func (s *stubHost) EnsureHostTags(context.Context, []string, bool) error { return nil }
-func (s *stubHost) Serve(context.Context, string, string, string) error { return nil }
+func (s *stubHost) Serve(context.Context, string, string, string) error  { return nil }
 func (s *stubHost) Advertise(context.Context, string) error              { return nil }
 func (s *stubHost) Drain(context.Context, string) error                  { return nil }
 func (s *stubHost) Clear(context.Context, string, string) error          { return nil }

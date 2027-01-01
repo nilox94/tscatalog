@@ -144,6 +144,51 @@ func TestLogReasonFallbackWithoutErrorKeyword(t *testing.T) {
 	}
 }
 
+func TestLogReasonSeeksOnlyWhenFileLargerThanTail(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	logf, err := logPath("edge", "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := strings.Repeat("y", 9000) + "\ntail marker\n"
+	if err := os.WriteFile(logf, []byte(large), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := logReason(logf); got != "tail marker" {
+		t.Fatalf("got %q", got)
+	}
+	small := strings.Repeat("y", 8191) + "\nedge ok\n"
+	if err := os.WriteFile(logf, []byte(small), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := logReason(logf); got != "edge ok" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestCutReasonTrimsInvalidUTF8AtByteBoundary(t *testing.T) {
+	s := strings.Repeat("€", 100)
+	long := s + strings.Repeat("a", 150)
+	got := cutReason(long)
+	if !utf8.ValidString(strings.TrimSuffix(got, "…")) {
+		t.Fatalf("invalid utf8 in %q", got)
+	}
+	if len([]rune(got)) > 221 {
+		t.Fatalf("too long: %d runes", len([]rune(got)))
+	}
+}
+
+func TestLaunchExitReasonUsesRecordedState(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	exitf, _ := exitPath("st", "0")
+	if err := writeExit(exitf, ExitRecord{State: "signaled", Signal: "Terminated"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := launchExitReason("st", "0"); got != "signaled" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestLaunchExitReasonWithoutLogFile(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	exitf, _ := exitPath("nolog", "0")

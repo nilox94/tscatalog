@@ -583,8 +583,8 @@ func TestStatusFrom(t *testing.T) {
 	tests := map[string]string{
 		"":           "done",
 		"only":       "only",
-		"a\nb\nc":     "c",
-		"  spaced  ":  "spaced",
+		"a\nb\nc":    "c",
+		"  spaced  ": "spaced",
 	}
 	for in, want := range tests {
 		if got := statusFrom(in); got != want {

@@ -144,9 +144,6 @@ func TestProcessStatusNoExitStatusAfterStalePid(t *testing.T) {
 }
 
 func TestLaunchStatusesExternalStatusTimesOutAsGone(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits for external status command deadline")
-	}
 	s := catalog.Service{
 		Name: "slow",
 		Launch: catalog.Launch{{
@@ -154,7 +151,10 @@ func TestLaunchStatusesExternalStatusTimesOutAsGone(t *testing.T) {
 			Status: []string{"sleep", "30"},
 		}},
 	}
-	rows := LaunchStatuses(context.Background(), s, nil, nil)
+	// A caller deadline shorter than the 3s status limit expires first.
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	rows := LaunchStatuses(ctx, s, nil, nil)
 	if len(rows) != 1 || rows[0].State != LaunchGone || rows[0].Detail != "status timed out" {
 		t.Fatalf("%+v", rows)
 	}

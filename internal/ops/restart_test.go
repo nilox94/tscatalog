@@ -13,7 +13,7 @@ import (
 )
 
 type fakeLocal struct {
-	fail map[string]error
+	fail  map[string]error
 	calls []string
 }
 

@@ -33,6 +33,16 @@ func (defaultComposeLogPort) streamComposeLogs(ctx context.Context, job logJob, 
 
 var rdComposeLogPort composeLogPort
 
+// rdFollowPollInterval overrides FollowFile polling in tests; zero uses 200ms.
+var rdFollowPollInterval time.Duration
+
+func followPollInterval() time.Duration {
+	if rdFollowPollInterval > 0 {
+		return rdFollowPollInterval
+	}
+	return 200 * time.Millisecond
+}
+
 // ReadTail returns the last n lines of path.
 // n < 0 returns every line. n == 0 returns an empty slice.
 // A missing file is "no log file".
@@ -78,7 +88,7 @@ func FollowFile(ctx context.Context, path string, w io.Writer) error {
 	if _, err := f.Seek(0, io.SeekEnd); err != nil {
 		return err
 	}
-	tick := time.NewTicker(200 * time.Millisecond)
+	tick := time.NewTicker(followPollInterval())
 	defer tick.Stop()
 	buf := make([]byte, 32*1024)
 	for {
@@ -220,12 +230,6 @@ func CaptureLogs(ctx context.Context, s catalog.Service, which string, comp *com
 			}
 			stream = true
 		case catalog.KindCompose:
-			if comp == nil {
-				if first == nil {
-					first = fmt.Errorf("docker unavailable")
-				}
-				continue
-			}
 			got, lerr := captureCompose(ctx, job, comp, 100, false)
 			lines = append(lines, got...)
 			if lerr != nil && first == nil {

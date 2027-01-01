@@ -11,6 +11,13 @@ import (
 	"github.com/nilox94/tscatalog/internal/composeclient"
 )
 
+func TestCutDetailExactly120BytesUnchanged(t *testing.T) {
+	s := strings.Repeat("y", 120)
+	if cutDetail(s) != s {
+		t.Fatalf("got len %d", len(cutDetail(s)))
+	}
+}
+
 func TestCutDetailTruncatesBeyond120Bytes(t *testing.T) {
 	long := strings.Repeat("x", 130)
 	got := cutDetail(long)
