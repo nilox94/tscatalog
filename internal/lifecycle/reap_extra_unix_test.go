@@ -21,6 +21,14 @@ func TestReapRejectsMalformedArgv(t *testing.T) {
 	}
 }
 
+func TestReapRejectsDashNotAtIndexFour(t *testing.T) {
+	err := Reap([]string{"a", "b", "c", "--", "e", "f", "g"})
+	want := "reap: want pidfile exitfile logfile stopintent -- argv"
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestReapRejectsMissingCommandArgv(t *testing.T) {
 	err := Reap([]string{"/p", "/e", "/l", "/i", "--"})
 	want := "reap: want pidfile exitfile logfile stopintent -- argv"
@@ -54,6 +62,63 @@ func TestReapStartCommandFailureWritesExit127(t *testing.T) {
 	rec, rerr := readExit(exitf)
 	if rerr != nil || rec.State != "exited" || rec.Code != 127 {
 		t.Fatalf("rec=%+v err=%v", rec, rerr)
+	}
+}
+
+func TestReapLogRenameFailureReturnsError(t *testing.T) {
+	dir := t.TempDir()
+	logf := filepath.Join(dir, "l.log")
+	if err := os.WriteFile(logf, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(logf+".1", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := Reap([]string{filepath.Join(dir, "p"), filepath.Join(dir, "e"), logf, filepath.Join(dir, "i"), "--", "sh", "-c", "exit 0"})
+	if err == nil {
+		t.Fatal("expected rename failure")
+	}
+}
+
+func TestReapEmptyStartIDKillsChildGroup(t *testing.T) {
+	dir := t.TempDir()
+	var killed int
+	restore := swapProcsSys(procsSys{
+		kill: func(pid int, sig syscall.Signal) error {
+			if sig == syscall.SIGKILL && pid < 0 {
+				killed = -pid
+			}
+			return syscall.Kill(pid, sig)
+		},
+		startID: func(int) (string, error) { return "", nil },
+		now:     time.Now,
+		sleep:   func(time.Duration) {},
+	})
+	defer restore()
+	pidf := filepath.Join(dir, "p.pid")
+	exitf := filepath.Join(dir, "e.json")
+	logf := filepath.Join(dir, "l.log")
+	err := Reap([]string{pidf, exitf, logf, filepath.Join(dir, "i"), "--", "sleep", "30"})
+	if err == nil || !strings.Contains(err.Error(), "reap: start id") {
+		t.Fatalf("got %v", err)
+	}
+	if killed <= 0 {
+		t.Fatal("SIGKILL to process group expected")
+	}
+	if _, err := os.Stat(pidf); !os.IsNotExist(err) {
+		t.Fatal("pidfile must not be written")
+	}
+}
+
+func TestReapRecordsExitedNonZeroCode(t *testing.T) {
+	dir := t.TempDir()
+	exitf := filepath.Join(dir, "e.json")
+	if err := Reap([]string{filepath.Join(dir, "p.pid"), exitf, filepath.Join(dir, "l.log"), filepath.Join(dir, "i"), "--", "sh", "-c", "exit 4"}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := readExit(exitf)
+	if err != nil || rec.State != "exited" || rec.Code != 4 {
+		t.Fatalf("%+v %v", rec, err)
 	}
 }
 

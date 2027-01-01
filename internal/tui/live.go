@@ -26,13 +26,13 @@ type live struct {
 	// local overrides mgr for Restart in tests; production leaves it nil.
 	local ops.Local
 
-	magicSuffix   func(context.Context) string
-	loadServe     func(context.Context) *catalog.ServeFile
-	dialCompose   func(context.Context, []catalog.Service) (*composeclient.Client, error)
-	hostSummary   func(context.Context, string) string
-	catalogOwns   func(catalog.Service) bool
-	probe         func(context.Context, catalog.Service, string, string) lifecycle.Report
-	launchStatus  func(context.Context, catalog.Service, *composeclient.Client, error) []lifecycle.LaunchStatus
+	magicSuffix  func(context.Context) string
+	loadServe    func(context.Context) *catalog.ServeFile
+	dialCompose  func(context.Context, []catalog.Service) (*composeclient.Client, error)
+	hostSummary  func(context.Context, string) string
+	catalogOwns  func(catalog.Service) bool
+	probe        func(context.Context, catalog.Service, string, string) lifecycle.Report
+	launchStatus func(context.Context, catalog.Service, *composeclient.Client, error) []lifecycle.LaunchStatus
 }
 
 func newLive(cat *catalog.File, mgr *lifecycle.Manager, pub ops.Publisher) *live {

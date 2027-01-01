@@ -225,10 +225,10 @@ func TestServeTextTable(t *testing.T) {
 	cat := &catalog.File{Endpoint: "tcp:443"}
 	pub := catalog.Service{Name: "web", Local: "http://127.0.0.1:1"}
 	tests := []struct {
-		name   string
-		svc    catalog.Service
-		serve  *catalog.ServeFile
-		want   string
+		name  string
+		svc   catalog.Service
+		serve *catalog.ServeFile
+		want  string
 	}{
 		{"unpublished", catalog.Service{Name: "stack", Unpublished: true}, nil, "unpublished"},
 		{"nil serve", pub, nil, "-"},

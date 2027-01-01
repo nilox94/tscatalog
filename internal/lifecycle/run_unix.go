@@ -97,9 +97,6 @@ func stopPID(name string, index int, id string) error {
 	if err != nil {
 		return err
 	}
-	if rec.PID <= 0 {
-		return fmt.Errorf("%s: bad pid %d", name, rec.PID)
-	}
 	if rec.StartID == "" || !sameProcess(rec.PID, rec.StartID) {
 		_ = os.Remove(rec.Path)
 		return stalePidfileError{name: name, pid: rec.PID}
@@ -245,9 +242,9 @@ func Reap(args []string) error {
 		_ = writeExit(exitfile, ExitRecord{State: "exited", Code: 127, At: time.Now()})
 		return err
 	}
-	startID, err := processStartID(cmd.Process.Pid)
+	startID, err := activeProcsSys.startID(cmd.Process.Pid)
 	if err != nil || startID == "" {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = activeProcsSys.kill(-cmd.Process.Pid, syscall.SIGKILL)
 		_ = cmd.Wait()
 		if err == nil {
 			err = fmt.Errorf("empty start id")

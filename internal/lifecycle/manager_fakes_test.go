@@ -16,12 +16,12 @@ type fxCall struct {
 }
 
 type fxFakeProcs struct {
-	mu            sync.Mutex
-	alive         map[string]bool
-	spawnErr      error
-	terminateErr  error
-	exitReason    string
-	calls         []fxCall
+	mu           sync.Mutex
+	alive        map[string]bool
+	spawnErr     error
+	terminateErr error
+	exitReason   string
+	calls        []fxCall
 }
 
 func fxProcsKey(name string, index int) string {
@@ -86,14 +86,14 @@ func (p *fxFakeProcs) snapshotCalls() []fxCall {
 }
 
 type fxFakeNet struct {
-	ready          bool
-	listening      bool
-	listeningErr   error
-	readyAfterPoll int
-	readyPolls     int
+	ready           bool
+	listening       bool
+	listeningErr    error
+	readyAfterPoll  int
+	readyPolls      int
 	closedAfterPoll int
-	closedPolls    int
-	readyFn        func(catalog.Service) bool
+	closedPolls     int
+	readyFn         func(catalog.Service) bool
 }
 
 func (n *fxFakeNet) Ready(ctx context.Context, s catalog.Service) bool {

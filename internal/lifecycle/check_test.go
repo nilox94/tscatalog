@@ -246,6 +246,12 @@ func TestMatchHTTPRejectsErrorsEvenWithStatusCode(t *testing.T) {
 	}
 }
 
+func TestFormatHTTPLowercaseTimeoutSubstring(t *testing.T) {
+	if formatHTTP(0, errors.New("request timeout while waiting")) != "timeout" {
+		t.Fatal(formatHTTP(0, errors.New("request timeout while waiting")))
+	}
+}
+
 func TestFormatHTTPRefusedAndUnknownError(t *testing.T) {
 	if formatHTTP(0, errors.New("connection refused")) != "refused" {
 		t.Fatal(formatHTTP(0, errors.New("connection refused")))

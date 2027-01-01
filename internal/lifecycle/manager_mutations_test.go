@@ -37,16 +37,20 @@ func TestStartExternalPrintsHelperOutput(t *testing.T) {
 	helper.startOut = []byte("installer output\n")
 	net.readyAfterPoll = 1
 	s := catalog.Service{
-		Name:  "ext",
-		Local: "http://127.0.0.1:1",
+		Name:   "ext",
+		Local:  "http://127.0.0.1:1",
 		Launch: catalog.Launch{fxExternalLaunch([]string{"install"}, nil)},
 	}
 	var buf strings.Builder
 	if err := m.Start(context.Background(), s, &buf); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), "installer output") {
+	idx := strings.Index(buf.String(), "installer output\n")
+	if idx < 0 {
 		t.Fatalf("out %q", buf.String())
+	}
+	if !strings.Contains(buf.String()[idx:], "installer output\next launch[0]") {
+		t.Fatalf("helper out must appear before launch line: %q", buf.String())
 	}
 }
 
@@ -89,7 +93,7 @@ func TestStartTimeoutMessageUsesDefault45s(t *testing.T) {
 }
 
 type fxStopSequential struct {
-	n    int
+	n     int
 	inner *fxFakeHelper
 }
 
@@ -118,9 +122,24 @@ func TestStopRunStopArgvPrintsOutputAndKeepsFirstError(t *testing.T) {
 	if err == nil || err.Error() != "s stop[0]: stop boom" {
 		t.Fatalf("got %v", err)
 	}
-	if !strings.Contains(buf.String(), "stopped") || !strings.Contains(buf.String(), "stop[1]") {
+	if buf.String()[:len("stopped\n")] != "stopped\n" || !strings.Contains(buf.String(), "stop[1]") {
 		t.Fatalf("out %q", buf.String())
 	}
+}
+
+func TestStopRunStopArgvSkipsPrintWhenHelperOutputEmpty(t *testing.T) {
+	m, _, _, helper, _, _ := fxNewManager()
+	spec := fxProcessLaunch("x")
+	spec.Stop = []string{"halt"}
+	s := catalog.Service{Name: "s", Local: "http://127.0.0.1:1", Launch: catalog.Launch{spec}}
+	var buf strings.Builder
+	if err := m.Stop(context.Background(), s, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(buf.String(), "\n") || strings.Contains(buf.String(), "\n\n") {
+		t.Fatalf("unexpected blank helper prefix: %q", buf.String())
+	}
+	_ = helper
 }
 
 func TestStopKeepsFirstResolveKindErrorAcrossLaunches(t *testing.T) {
@@ -155,8 +174,8 @@ func TestStartExternalOmitsPrintWhenHelperOutputEmpty(t *testing.T) {
 	helper.startOut = nil
 	net.readyAfterPoll = 1
 	s := catalog.Service{
-		Name:  "ext",
-		Local: "http://127.0.0.1:1",
+		Name:   "ext",
+		Local:  "http://127.0.0.1:1",
 		Launch: catalog.Launch{fxExternalLaunch([]string{"install"}, nil)},
 	}
 	var buf strings.Builder
@@ -177,5 +196,23 @@ func TestHostComposePrepareReusesContextClient(t *testing.T) {
 	}
 	if composeFrom(ctx) != composeFrom(ctx2) {
 		t.Fatal("expected same compose client on context")
+	}
+	if composeFrom(ctx2) == nil {
+		t.Fatal("client missing")
+	}
+}
+
+func TestHostComposePrepareReturnsDialErrorWithoutDiscardingContext(t *testing.T) {
+	ctx := context.Background()
+	svc := catalog.Service{
+		Name:   "stack",
+		Launch: catalog.Launch{{Start: []string{"docker", "compose", "up", "-d"}}},
+	}
+	ctx2, err := hostCompose{}.Prepare(ctx, []catalog.Service{svc})
+	if err == nil {
+		t.Skip("docker reachable; cannot assert dial failure")
+	}
+	if composeFrom(ctx2) != nil {
+		t.Fatal("context must not carry a client when dial fails")
 	}
 }
