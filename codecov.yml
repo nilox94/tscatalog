@@ -3,6 +3,13 @@
 # lifecycle package is split by listing files: a new lifecycle file that
 # is not listed under a component only counts toward the overall total.
 
+# Code CI cannot run: the cat9s entry point is wiring, and the darwin files
+# need launchd and the macOS process table (the runner is ubuntu).
+ignore:
+  - cmd/cat9s/**
+  - internal/lifecycle/autostart_darwin.go
+  - internal/lifecycle/startid_darwin.go
+
 coverage:
   status:
     project:

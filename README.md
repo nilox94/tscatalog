@@ -8,6 +8,7 @@
 [![Apache-2.0](https://img.shields.io/github/license/nilox94/tscatalog)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nilox94/tscatalog)](https://github.com/nilox94/tscatalog/releases/latest)
 [![Tests](https://img.shields.io/github/actions/workflow/status/nilox94/tscatalog/test.yml?branch=main&label=tests)](https://github.com/nilox94/tscatalog/actions/workflows/test.yml)
+[![Coverage](https://img.shields.io/codecov/c/github/nilox94/tscatalog)](https://app.codecov.io/gh/nilox94/tscatalog)
 [![Go](https://img.shields.io/github/go-mod/go-version/nilox94/tscatalog)](go.mod)
 
 One catalog file starts local processes. Published rows are at `https://<label>.<tailnet>.ts.net` on port 443.
